@@ -1335,11 +1335,38 @@ impl AuthManager {
 
     // Refreshes ChatGPT OAuth tokens, persists the updated auth state, and
     // reloads the in-memory cache so callers immediately observe new tokens.
+    //
+    // Uses a cross-process file lock to prevent concurrent refresh token
+    // consumption. OAuth refresh tokens are single-use (rotation), so without
+    // serialization multiple processes can race: the first succeeds but the
+    // second gets `refresh_token_reused` and forces re-login.
     async fn refresh_and_persist_chatgpt_token(
         &self,
         auth: &ChatgptAuth,
         refresh_token: String,
     ) -> Result<(), RefreshTokenError> {
+        // Acquire cross-process exclusive lock. Token refresh is infrequent
+        // (every 8 days or on 401), so briefly blocking the thread is acceptable
+        // and consistent with existing sync I/O in this module.
+        let lock_path = self.codex_home.join("auth.lock");
+        let lock_file =
+            std::fs::File::create(&lock_path).map_err(RefreshTokenError::Transient)?;
+        lock_file
+            .lock()
+            .map_err(RefreshTokenError::Transient)?;
+
+        // After acquiring the lock, re-read from storage. Another process may
+        // have already refreshed the token while we were waiting.
+        if let Ok(Some(stored_auth)) = auth.storage().load() {
+            if let Some(ref stored_tokens) = stored_auth.tokens {
+                if stored_tokens.refresh_token != refresh_token {
+                    // Token was already rotated by another process. Use its result.
+                    self.reload();
+                    return Ok(());
+                }
+            }
+        }
+
         let refresh_response = request_chatgpt_token_refresh(refresh_token, auth.client()).await?;
 
         persist_tokens(
@@ -1352,6 +1379,7 @@ impl AuthManager {
         self.reload();
 
         Ok(())
+        // lock_file dropped here → flock released
     }
 }
 

@@ -115,15 +115,20 @@ impl AuthStorageBackend for FileAuthStorage {
             std::fs::create_dir_all(parent)?;
         }
         let json_data = serde_json::to_string_pretty(auth_dot_json)?;
+
+        // Atomic write: write to temp file then rename, preventing concurrent
+        // readers from seeing a truncated/corrupted auth.json.
+        let tmp_path = auth_file.with_extension("json.tmp");
         let mut options = OpenOptions::new();
         options.truncate(true).write(true).create(true);
         #[cfg(unix)]
         {
             options.mode(0o600);
         }
-        let mut file = options.open(auth_file)?;
+        let mut file = options.open(&tmp_path)?;
         file.write_all(json_data.as_bytes())?;
         file.flush()?;
+        std::fs::rename(&tmp_path, &auth_file)?;
         Ok(())
     }
 
