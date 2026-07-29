@@ -64,6 +64,14 @@ pub struct OtelProvider {
 }
 
 impl OtelProvider {
+    /// Waits for configured trace exporters to deliver all queued spans.
+    pub fn force_flush_traces(&self) -> OTelSdkResult {
+        match &self.tracer_provider {
+            Some(tracer_provider) => tracer_provider.force_flush(),
+            None => Ok(()),
+        }
+    }
+
     /// Flushes and shuts down configured exporters at most once.
     pub fn shutdown(&self) {
         if self.shutdown_started.swap(/*val*/ true, Ordering::AcqRel) {

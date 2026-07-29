@@ -75,6 +75,16 @@ fn explicit_shutdown_and_drop_shut_down_exporters_once_without_force_flush() {
 }
 
 #[test]
+fn explicit_trace_flush_waits_for_span_processors() {
+    let (provider, state) = test_provider();
+
+    provider.force_flush_traces().expect("flush traces");
+
+    assert_eq!(state.force_flushes.load(Ordering::Relaxed), 1);
+    assert_eq!(state.shutdowns.load(Ordering::Relaxed), 0);
+}
+
+#[test]
 fn drop_shuts_down_exporters_without_force_flush() {
     let (provider, state) = test_provider();
 

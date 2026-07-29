@@ -1997,7 +1997,9 @@ async fn run_debug_trace_export_command(
         .ok_or_else(|| anyhow::anyhow!("OTLP trace export is not configured"))?;
     let trace = replay_bundle(&cmd.trace_bundle)?;
     let summary = codex_otel::export_rollout_trace(tracer, &trace, &cmd.trace_bundle);
+    let flush_result = provider.force_flush_traces();
     provider.shutdown();
+    flush_result.map_err(|error| anyhow::anyhow!("failed to export rollout trace: {error}"))?;
 
     serde_json::to_writer(std::io::stdout(), &summary)?;
     println!();
