@@ -397,6 +397,8 @@ fn started_inference_attempt(temp: &TempDir) -> anyhow::Result<InferenceTraceAtt
         "turn-1".to_string(),
         "gpt-test".to_string(),
         "test-provider".to_string(),
+        /*service_tier*/ None,
+        /*parent_trace*/ None,
     );
     let attempt = inference_trace.start_attempt();
     attempt.record_started(&json!({

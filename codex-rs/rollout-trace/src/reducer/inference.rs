@@ -14,6 +14,7 @@ use crate::model::InferenceCallId;
 use crate::payload::RawPayloadRef;
 use crate::raw_event::RawEventSeq;
 use crate::raw_event::RawTraceEventPayload;
+use codex_protocol::protocol::W3cTraceContext;
 
 /// Raw inference-start fields after dispatch has stripped the common event envelope.
 ///
@@ -25,6 +26,8 @@ pub(super) struct StartedInferenceCall {
     pub(super) codex_turn_id: String,
     pub(super) model: String,
     pub(super) provider_name: String,
+    pub(super) service_tier: Option<String>,
+    pub(super) parent_trace: Option<W3cTraceContext>,
     pub(super) request_payload: RawPayloadRef,
 }
 
@@ -92,6 +95,9 @@ impl TraceReducer {
                 },
                 model: started.model,
                 provider_name: started.provider_name,
+                service_tier: started.service_tier,
+                parent_trace: started.parent_trace,
+                response_model: None,
                 response_id: None,
                 upstream_request_id: None,
                 request_item_ids,
@@ -141,46 +147,56 @@ impl TraceReducer {
         wall_time_unix_ms: i64,
         payload: RawTraceEventPayload,
     ) -> Result<()> {
-        let (inference_call_id, status, response_id, upstream_request_id, response_payload) =
-            match payload {
-                RawTraceEventPayload::InferenceCompleted {
-                    inference_call_id,
-                    response_id,
-                    upstream_request_id,
-                    response_payload,
-                } => (
-                    inference_call_id,
-                    ExecutionStatus::Completed,
-                    response_id,
-                    upstream_request_id,
-                    Some(response_payload),
-                ),
-                RawTraceEventPayload::InferenceFailed {
-                    inference_call_id,
-                    upstream_request_id,
-                    partial_response_payload,
-                    ..
-                } => (
-                    inference_call_id,
-                    ExecutionStatus::Failed,
-                    None,
-                    upstream_request_id,
-                    partial_response_payload,
-                ),
-                RawTraceEventPayload::InferenceCancelled {
-                    inference_call_id,
-                    upstream_request_id,
-                    partial_response_payload,
-                    ..
-                } => (
-                    inference_call_id,
-                    ExecutionStatus::Cancelled,
-                    None,
-                    upstream_request_id,
-                    partial_response_payload,
-                ),
-                _ => bail!("complete_inference_call received a non-terminal inference event"),
-            };
+        let (
+            inference_call_id,
+            status,
+            response_model,
+            response_id,
+            upstream_request_id,
+            response_payload,
+        ) = match payload {
+            RawTraceEventPayload::InferenceCompleted {
+                inference_call_id,
+                response_model,
+                response_id,
+                upstream_request_id,
+                response_payload,
+            } => (
+                inference_call_id,
+                ExecutionStatus::Completed,
+                response_model,
+                response_id,
+                upstream_request_id,
+                Some(response_payload),
+            ),
+            RawTraceEventPayload::InferenceFailed {
+                inference_call_id,
+                upstream_request_id,
+                partial_response_payload,
+                ..
+            } => (
+                inference_call_id,
+                ExecutionStatus::Failed,
+                None,
+                None,
+                upstream_request_id,
+                partial_response_payload,
+            ),
+            RawTraceEventPayload::InferenceCancelled {
+                inference_call_id,
+                upstream_request_id,
+                partial_response_payload,
+                ..
+            } => (
+                inference_call_id,
+                ExecutionStatus::Cancelled,
+                None,
+                None,
+                upstream_request_id,
+                partial_response_payload,
+            ),
+            _ => bail!("complete_inference_call received a non-terminal inference event"),
+        };
 
         if !self
             .rollout
@@ -201,6 +217,7 @@ impl TraceReducer {
                 bail!("inference call {inference_call_id} disappeared during response reduction");
             };
             inference.response_id = response_id;
+            inference.response_model = response_model;
             // Turn-end cleanup can close a stream before the async mapper observes
             // cancellation. Preserve that terminal status while still retaining any
             // late partial response evidence from the mapper.

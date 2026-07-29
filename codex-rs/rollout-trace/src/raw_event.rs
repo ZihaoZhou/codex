@@ -15,6 +15,7 @@ use crate::model::ToolCallId;
 use crate::model::ToolCallKind;
 use crate::model::ToolCallSummary;
 use crate::payload::RawPayloadRef;
+use codex_protocol::protocol::W3cTraceContext;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
@@ -98,10 +99,17 @@ pub enum RawTraceEventPayload {
         codex_turn_id: CodexTurnId,
         model: String,
         provider_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        service_tier: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        parent_trace: Option<W3cTraceContext>,
         request_payload: RawPayloadRef,
     },
     InferenceCompleted {
         inference_call_id: InferenceCallId,
+        /// Response-local model after provider rerouting, when reported.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        response_model: Option<String>,
         /// Responses API `response.id`; used by `previous_response_id`.
         response_id: Option<String>,
         /// Provider transport request id, such as `x-request-id`.

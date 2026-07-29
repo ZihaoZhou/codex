@@ -132,6 +132,8 @@ pub(crate) fn append_inference_start_for_thread(
         codex_turn_id: codex_turn_id.to_string(),
         model: "gpt-test".to_string(),
         provider_name: "test-provider".to_string(),
+        service_tier: None,
+        parent_trace: None,
         request_payload,
     })?;
     Ok(())
@@ -145,6 +147,7 @@ pub(crate) fn append_inference_completion(
 ) -> anyhow::Result<()> {
     writer.append(RawTraceEventPayload::InferenceCompleted {
         inference_call_id: inference_call_id.to_string(),
+        response_model: None,
         response_id: Some(response_id.to_string()),
         upstream_request_id: None,
         response_payload,
@@ -184,6 +187,7 @@ pub(crate) fn append_completed_inference(
         trace_context_for_thread(thread_id, turn_id),
         RawTraceEventPayload::InferenceCompleted {
             inference_call_id: inference_id.to_string(),
+            response_model: None,
             response_id: Some(format!("resp-{inference_id}")),
             upstream_request_id: None,
             response_payload: response,

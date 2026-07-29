@@ -1,3 +1,4 @@
+use codex_protocol::protocol::W3cTraceContext;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -165,6 +166,15 @@ pub struct InferenceCall {
     pub execution: ExecutionWindow,
     pub model: String,
     pub provider_name: String,
+    /// Requested provider service tier, when Codex sent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service_tier: Option<String>,
+    /// Parent trace context active when this provider attempt was created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_trace: Option<W3cTraceContext>,
+    /// Response-local model reported by the provider after rerouting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub response_model: Option<String>,
     /// Responses API response id, used by follow-up `previous_response_id` requests.
     pub response_id: Option<String>,
     /// Request id returned by HTTP/proxy/engine infrastructure.

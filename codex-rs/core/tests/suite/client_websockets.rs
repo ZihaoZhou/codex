@@ -643,6 +643,8 @@ async fn responses_websocket_request_prewarm_traces_logical_request() {
         "turn-1".to_string(),
         harness.model_info.slug.clone(),
         "test-provider".to_string(),
+        /*service_tier*/ None,
+        /*parent_trace*/ None,
     );
 
     let responses_metadata = turn_metadata(&harness, /*turn_id*/ None);

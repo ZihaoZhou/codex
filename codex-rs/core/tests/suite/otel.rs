@@ -23,8 +23,6 @@ use core_test_support::responses::ev_reasoning_item_added;
 use core_test_support::responses::ev_reasoning_summary_text_delta;
 use core_test_support::responses::ev_reasoning_text_delta;
 use core_test_support::responses::ev_response_created;
-use core_test_support::responses::ev_web_search_call_added_partial;
-use core_test_support::responses::ev_web_search_call_done;
 use core_test_support::responses::mount_response_once;
 use core_test_support::responses::mount_sse_once;
 use core_test_support::responses::sse;
@@ -631,7 +629,7 @@ async fn process_sse_emits_completed_telemetry() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn turn_and_completed_response_spans_record_token_usage() {
+async fn turn_span_records_token_usage() {
     let buffer: &'static Mutex<Vec<u8>> = Box::leak(Box::new(Mutex::new(Vec::new())));
     let subscriber = tracing_subscriber::fmt()
         .with_level(true)
@@ -644,36 +642,29 @@ async fn turn_and_completed_response_spans_record_token_usage() {
 
     let server = start_mock_server().await;
 
-    mount_response_once(
+    mount_sse_once(
         &server,
-        sse_response(sse(vec![
-            ev_response_created("resp1"),
-            ev_web_search_call_added_partial("ws-1", "in_progress"),
-            ev_web_search_call_done("ws-1", "completed", "weather seattle"),
-            serde_json::json!({
-                "type": "response.completed",
-                "response": {
-                    "id": "resp1",
-                    "usage": {
-                        "input_tokens": 3,
-                        "input_tokens_details": {
-                            "cached_tokens": 1,
-                            "cache_write_tokens": 2
-                        },
-                        "output_tokens": 5,
-                        "output_tokens_details": { "reasoning_tokens": 2 },
-                        "total_tokens": 9
-                    }
+        sse(vec![serde_json::json!({
+            "type": "response.completed",
+            "response": {
+                "id": "resp1",
+                "usage": {
+                    "input_tokens": 3,
+                    "input_tokens_details": {
+                        "cached_tokens": 1,
+                        "cache_write_tokens": 2
+                    },
+                    "output_tokens": 5,
+                    "output_tokens_details": { "reasoning_tokens": 2 },
+                    "total_tokens": 9
                 }
-            }),
-        ]))
-        .insert_header("OpenAI-Model", "gpt-5.4-rerouted"),
+            }
+        })]),
     )
     .await;
 
     let test = test_codex()
         .with_config(|config| {
-            config.model = Some("gpt-5.4".to_string());
             config.model_reasoning_effort = Some(ReasoningEffort::High);
             config
                 .features
@@ -704,55 +695,6 @@ async fn turn_and_completed_response_spans_record_token_usage() {
 
     let logs = String::from_utf8(buffer.lock().unwrap().clone()).unwrap();
 
-    assert!(
-        logs.lines().any(|line| {
-            line.contains("handle_responses{")
-                && line.contains("otel.name=\"completed\"")
-                && extract_log_field(line, "gen_ai.operation.name").as_deref() == Some("chat")
-                && extract_log_field(line, "gen_ai.provider.name").as_deref() == Some("openai")
-                && extract_log_field(line, "gen_ai.request.model").as_deref() == Some("gpt-5.4")
-                && extract_log_field(line, "gen_ai.response.model").as_deref()
-                    == Some("gpt-5.4-rerouted")
-                && extract_log_field(line, "gen_ai.response.id").as_deref() == Some("resp1")
-                && line.contains("codex.request.reasoning_effort=high")
-                && line.contains("gen_ai.usage.input_tokens=3")
-                && line.contains("gen_ai.usage.cache_read.input_tokens=1")
-                && line.contains("gen_ai.usage.cache_write.input_tokens=2")
-                && line.contains("gen_ai.usage.output_tokens=5")
-                && line.contains("codex.usage.reasoning_output_tokens=2")
-                && line.contains("codex.usage.total_tokens=9")
-        }),
-        "missing completed response span token usage\nlogs:\n{logs}"
-    );
-    assert!(
-        logs.lines().any(|line| {
-            line.contains("handle_responses{")
-                && line.contains("otel.name=\"web_search_call\"")
-                && line.contains("from=\"output_item_done\"")
-                && extract_log_field(line, "gen_ai.operation.name").as_deref()
-                    == Some("execute_tool")
-                && extract_log_field(line, "gen_ai.provider.name").as_deref() == Some("openai")
-                && extract_log_field(line, "gen_ai.tool.name").as_deref() == Some("web_search")
-                && extract_log_field(line, "gen_ai.tool.call.id").as_deref() == Some("ws-1")
-        }),
-        "missing completed hosted web-search span\nlogs:\n{logs}"
-    );
-    assert!(
-        !logs.lines().any(|line| {
-            line.contains("handle_responses{")
-                && line.contains("from=\"output_item_added\"")
-                && extract_log_field(line, "gen_ai.operation.name").is_some()
-        }),
-        "partial hosted web-search event must not look billable\nlogs:\n{logs}"
-    );
-    assert!(
-        !logs.lines().any(|line| {
-            line.contains("handle_responses{")
-                && !line.contains("otel.name=\"completed\"")
-                && extract_log_field(line, "gen_ai.operation.name").as_deref() == Some("chat")
-        }),
-        "non-completion response event must not look like a model call\nlogs:\n{logs}"
-    );
     assert!(
         logs.lines().any(|line| {
             line.contains("turn{otel.name=\"session_task.turn\"")

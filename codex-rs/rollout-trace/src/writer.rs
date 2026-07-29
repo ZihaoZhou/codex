@@ -214,6 +214,8 @@ mod tests {
             codex_turn_id: "turn-1".to_string(),
             model: "gpt-test".to_string(),
             provider_name: "test-provider".to_string(),
+            service_tier: None,
+            parent_trace: None,
             request_payload: inference_request.clone(),
         })?;
         let inference_response = writer.write_json_payload(
@@ -225,6 +227,7 @@ mod tests {
         )?;
         writer.append(RawTraceEventPayload::InferenceCompleted {
             inference_call_id: "inference-1".to_string(),
+            response_model: None,
             response_id: Some("resp-1".to_string()),
             upstream_request_id: Some("req-1".to_string()),
             response_payload: inference_response.clone(),

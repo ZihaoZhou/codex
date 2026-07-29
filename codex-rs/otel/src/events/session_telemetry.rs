@@ -429,14 +429,7 @@ impl SessionTelemetry {
         }
     }
 
-    pub fn record_responses(
-        &self,
-        handle_responses_span: &Span,
-        event: &ResponseEvent,
-        response_model: Option<&str>,
-        provider_name: &str,
-        request_model: &str,
-    ) {
+    pub fn record_responses(&self, handle_responses_span: &Span, event: &ResponseEvent) {
         handle_responses_span.record("otel.name", SessionTelemetry::responses_type(event));
 
         match event {
@@ -445,52 +438,11 @@ impl SessionTelemetry {
                 if let ResponseItem::FunctionCall { name, .. } = item {
                     handle_responses_span.record("tool_name", name.as_str());
                 }
-                if let ResponseItem::WebSearchCall { id, .. } = item {
-                    handle_responses_span.record("gen_ai.operation.name", "execute_tool");
-                    handle_responses_span.record("gen_ai.provider.name", provider_name);
-                    handle_responses_span.record("gen_ai.tool.name", "web_search");
-                    if let Some(id) = id {
-                        handle_responses_span.record("gen_ai.tool.call.id", id.as_str());
-                    }
-                }
             }
             ResponseEvent::OutputItemAdded(item) => {
                 handle_responses_span.record("from", "output_item_added");
                 if let ResponseItem::FunctionCall { name, .. } = item {
                     handle_responses_span.record("tool_name", name.as_str());
-                }
-            }
-            ResponseEvent::Completed {
-                response_id,
-                token_usage,
-                ..
-            } => {
-                handle_responses_span.record("gen_ai.operation.name", "chat");
-                handle_responses_span.record("gen_ai.provider.name", provider_name);
-                handle_responses_span.record("gen_ai.request.model", request_model);
-                if let Some(response_model) = response_model {
-                    handle_responses_span.record("gen_ai.response.model", response_model);
-                }
-                handle_responses_span.record("gen_ai.response.id", response_id.as_str());
-                if let Some(token_usage) = token_usage {
-                    handle_responses_span
-                        .record("gen_ai.usage.input_tokens", token_usage.input_tokens);
-                    handle_responses_span.record(
-                        "gen_ai.usage.cache_read.input_tokens",
-                        token_usage.cached_input(),
-                    );
-                    handle_responses_span.record(
-                        "gen_ai.usage.cache_write.input_tokens",
-                        token_usage.cache_write_input_tokens,
-                    );
-                    handle_responses_span
-                        .record("gen_ai.usage.output_tokens", token_usage.output_tokens);
-                    handle_responses_span.record(
-                        "codex.usage.reasoning_output_tokens",
-                        token_usage.reasoning_output_tokens,
-                    );
-                    handle_responses_span
-                        .record("codex.usage.total_tokens", token_usage.total_tokens);
                 }
             }
             _ => {}

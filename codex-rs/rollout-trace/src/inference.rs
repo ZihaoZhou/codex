@@ -11,6 +11,7 @@ use std::sync::atomic::Ordering;
 
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::TokenUsage;
+use codex_protocol::protocol::W3cTraceContext;
 use http::HeaderMap;
 use http::HeaderValue;
 use serde::Serialize;
@@ -51,6 +52,8 @@ struct EnabledInferenceTraceContext {
     codex_turn_id: CodexTurnId,
     model: String,
     provider_name: String,
+    service_tier: Option<String>,
+    parent_trace: Option<W3cTraceContext>,
 }
 
 /// One concrete upstream request attempt.
@@ -87,6 +90,7 @@ struct EnabledInferenceTraceAttempt {
 struct TracedResponseStreamOutput<'a> {
     response_id: Option<&'a str>,
     upstream_request_id: Option<&'a str>,
+    response_model: Option<&'a str>,
     token_usage: Option<&'a TokenUsage>,
     output_items: Vec<JsonValue>,
 }
@@ -106,6 +110,8 @@ impl InferenceTraceContext {
         codex_turn_id: CodexTurnId,
         model: String,
         provider_name: String,
+        service_tier: Option<String>,
+        parent_trace: Option<W3cTraceContext>,
     ) -> Self {
         Self {
             state: InferenceTraceContextState::Enabled(EnabledInferenceTraceContext {
@@ -114,6 +120,8 @@ impl InferenceTraceContext {
                 codex_turn_id,
                 model,
                 provider_name,
+                service_tier,
+                parent_trace,
             }),
         }
     }
@@ -191,6 +199,8 @@ impl InferenceTraceAttempt {
                 codex_turn_id: attempt.context.codex_turn_id.clone(),
                 model: attempt.context.model.clone(),
                 provider_name: attempt.context.provider_name.clone(),
+                service_tier: attempt.context.service_tier.clone(),
+                parent_trace: attempt.context.parent_trace.clone(),
                 request_payload,
             },
         );
@@ -206,6 +216,7 @@ impl InferenceTraceAttempt {
         &self,
         response_id: &str,
         upstream_request_id: Option<&str>,
+        response_model: Option<&str>,
         token_usage: &Option<TokenUsage>,
         output_items: &[ResponseItem],
     ) {
@@ -216,6 +227,7 @@ impl InferenceTraceAttempt {
             attempt,
             Some(response_id),
             upstream_request_id,
+            response_model,
             token_usage.as_ref(),
             output_items,
         ) else {
@@ -226,6 +238,7 @@ impl InferenceTraceAttempt {
             &attempt.context,
             RawTraceEventPayload::InferenceCompleted {
                 inference_call_id: attempt.inference_call_id.clone(),
+                response_model: response_model.map(str::to_string),
                 response_id: Some(response_id.to_string()),
                 upstream_request_id: upstream_request_id.map(str::to_string),
                 response_payload,
@@ -250,6 +263,7 @@ impl InferenceTraceAttempt {
                 attempt,
                 /*response_id*/ None,
                 upstream_request_id,
+                /*response_model*/ None,
                 /*token_usage*/ None,
                 output_items,
             )
@@ -286,6 +300,7 @@ impl InferenceTraceAttempt {
                 attempt,
                 /*response_id*/ None,
                 upstream_request_id,
+                /*response_model*/ None,
                 /*token_usage*/ None,
                 output_items,
             )
@@ -360,12 +375,14 @@ fn write_response_payload_best_effort(
     attempt: &EnabledInferenceTraceAttempt,
     response_id: Option<&str>,
     upstream_request_id: Option<&str>,
+    response_model: Option<&str>,
     token_usage: Option<&TokenUsage>,
     output_items: &[ResponseItem],
 ) -> Option<crate::RawPayloadRef> {
     let response_payload = TracedResponseStreamOutput {
         response_id,
         upstream_request_id,
+        response_model,
         token_usage,
         output_items: output_items.iter().map(trace_response_item_json).collect(),
     };
@@ -426,6 +443,8 @@ mod tests {
             "turn-1".to_string(),
             "gpt-test".to_string(),
             "test-provider".to_string(),
+            /*service_tier*/ None,
+            /*parent_trace*/ None,
         );
         let attempt = context.start_attempt();
         let mut headers = HeaderMap::new();
@@ -464,6 +483,8 @@ mod tests {
             "turn-1".to_string(),
             "gpt-test".to_string(),
             "test-provider".to_string(),
+            /*service_tier*/ None,
+            /*parent_trace*/ None,
         );
 
         let attempt = context.start_attempt();
@@ -475,7 +496,13 @@ mod tests {
                 "content": [{"type": "input_text", "text": "hello"}]
             }],
         }));
-        attempt.record_completed("resp-1", Some("req-1"), &None, &[]);
+        attempt.record_completed(
+            "resp-1",
+            Some("req-1"),
+            /*response_model*/ None,
+            &None,
+            &[],
+        );
 
         let rollout = replay_bundle(temp.path())?;
         let inference = rollout

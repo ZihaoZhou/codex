@@ -1957,11 +1957,11 @@ where
     let (tx_last_response, rx_last_response) = oneshot::channel::<LastResponse>();
     let consumer_dropped = CancellationToken::new();
     let consumer_dropped_for_stream = consumer_dropped.clone();
-
     tokio::spawn(async move {
         let mut logged_error = false;
         let mut tx_last_response = Some(tx_last_response);
         let mut items_added: Vec<ResponseItem> = Vec::new();
+        let mut response_model: Option<String> = None;
         let (request_start, mut ttft_ms) = (Instant::now(), None);
         let mut api_stream = api_stream;
         let upstream_request_id = upstream_request_id.as_deref();
@@ -2011,6 +2011,7 @@ where
                     inference_trace_attempt.record_completed(
                         &response_id,
                         upstream_request_id,
+                        response_model.as_deref(),
                         &token_usage,
                         &items_added,
                     );
@@ -2033,6 +2034,9 @@ where
                     }
                 }
                 Ok(event) => {
+                    if let ResponseEvent::ServerModel(model) = &event {
+                        response_model = Some(model.clone());
+                    }
                     if matches!(&event, ResponseEvent::OutputItemAdded(_)) && ttft_ms.is_none() {
                         ttft_ms = Some(
                             i64::try_from(request_start.elapsed().as_millis()).unwrap_or(i64::MAX),

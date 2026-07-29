@@ -83,6 +83,7 @@ use codex_features::Feature;
 use codex_file_system::FindUpErrorPolicy;
 use codex_file_system::find_nearest_ancestor_with_markers;
 use codex_mcp::ToolInfo;
+use codex_otel::current_span_w3c_trace_context;
 use codex_protocol::ResponseItemId;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
 use codex_protocol::config_types::ModeKind;
@@ -2028,6 +2029,8 @@ async fn try_run_sampling_request(
         turn_context.sub_id.as_str(),
         turn_context.model_info.slug.as_str(),
         turn_context.provider.info().name.as_str(),
+        turn_context.config.service_tier.clone(),
+        current_span_w3c_trace_context(),
     );
     let sampling_timing_guard = turn_context.turn_timing_state.begin_sampling();
     let uses_sequential_cutoff_reasoning_summaries = turn_context
@@ -2053,7 +2056,6 @@ async fn try_run_sampling_request(
         FuturesOrdered::new();
     let mut needs_follow_up = false;
     let mut last_agent_message: Option<String> = None;
-    let mut server_model: Option<String> = None;
     let mut active_item: Option<TurnItem> = None;
     let mut active_tool_argument_diff_consumer: Option<(
         String,
@@ -2076,20 +2078,7 @@ async fn try_run_sampling_request(
             otel.name = field::Empty,
             tool_name = field::Empty,
             from = field::Empty,
-            gen_ai.operation.name = field::Empty,
-            gen_ai.provider.name = field::Empty,
-            gen_ai.request.model = field::Empty,
-            gen_ai.response.model = field::Empty,
-            gen_ai.response.id = field::Empty,
-            gen_ai.tool.name = field::Empty,
-            gen_ai.tool.call.id = field::Empty,
             codex.request.reasoning_effort = %reasoning_effort,
-            gen_ai.usage.input_tokens = field::Empty,
-            gen_ai.usage.cache_read.input_tokens = field::Empty,
-            gen_ai.usage.cache_write.input_tokens = field::Empty,
-            gen_ai.usage.output_tokens = field::Empty,
-            codex.usage.reasoning_output_tokens = field::Empty,
-            codex.usage.total_tokens = field::Empty,
         );
 
         let event = match stream
@@ -2114,16 +2103,9 @@ async fn try_run_sampling_request(
             }
         };
 
-        if let ResponseEvent::ServerModel(model) = &event {
-            server_model = Some(model.clone());
-        }
-        sess.services.session_telemetry.record_responses(
-            &handle_responses,
-            &event,
-            server_model.as_deref(),
-            turn_context.config.model_provider_id.as_str(),
-            turn_context.model_info.slug.as_str(),
-        );
+        sess.services
+            .session_telemetry
+            .record_responses(&handle_responses, &event);
         record_turn_ttft_metric(&turn_context, &event).await;
 
         match event {

@@ -8,6 +8,7 @@
 use codex_protocol::protocol::AgentStatus;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::SessionSource;
+use codex_protocol::protocol::W3cTraceContext;
 use serde::Serialize;
 use std::path::Path;
 use std::path::PathBuf;
@@ -359,6 +360,8 @@ impl ThreadTraceContext {
         codex_turn_id: impl Into<CodexTurnId>,
         model: impl Into<String>,
         provider_name: impl Into<String>,
+        service_tier: Option<String>,
+        parent_trace: Option<W3cTraceContext>,
     ) -> InferenceTraceContext {
         let ThreadTraceContextState::Enabled(context) = &self.state else {
             return InferenceTraceContext::disabled();
@@ -369,6 +372,8 @@ impl ThreadTraceContext {
             codex_turn_id.into(),
             model.into(),
             provider_name.into(),
+            service_tier,
+            parent_trace,
         )
     }
 
