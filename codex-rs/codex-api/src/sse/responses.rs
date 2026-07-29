@@ -183,20 +183,28 @@ impl ResponsesStreamEvent {
     ///
     /// Precedence:
     /// 1. `response.headers` for standard Responses stream events.
-    /// 2. top-level `headers` for websocket metadata events.
+    /// 2. `response.model` for the public Responses API.
+    /// 3. top-level `headers` for websocket metadata events.
     pub fn response_model(&self) -> Option<String> {
         let response_headers_model = self
             .response
             .as_ref()
             .and_then(|response| response.get("headers"))
             .and_then(header_openai_model_value_from_json);
+        let response_model = self
+            .response
+            .as_ref()
+            .and_then(|response| response.get("model"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
 
         match response_headers_model {
             Some(model) => Some(model),
-            None => self
-                .headers
-                .as_ref()
-                .and_then(header_openai_model_value_from_json),
+            None => response_model.or_else(|| {
+                self.headers
+                    .as_ref()
+                    .and_then(header_openai_model_value_from_json)
+            }),
         }
     }
 
@@ -1348,6 +1356,42 @@ mod tests {
         assert_matches!(
             &events[0],
             ResponseEvent::ServerModel(model) if model == CYBER_RESTRICTED_MODEL_FOR_TESTS
+        );
+        assert_matches!(&events[1], ResponseEvent::Created);
+        assert_matches!(
+            &events[2],
+            ResponseEvent::Completed {
+                response_id,
+                token_usage: None,
+                end_turn: None,
+            } if response_id == "resp-1"
+        );
+    }
+
+    #[tokio::test]
+    async fn process_sse_emits_server_model_from_public_response_model() {
+        let events = run_sse(vec![
+            json!({
+                "type": "response.created",
+                "response": {
+                    "id": "resp-1",
+                    "model": "gpt-5.4-rerouted"
+                }
+            }),
+            json!({
+                "type": "response.completed",
+                "response": {
+                    "id": "resp-1",
+                    "model": "gpt-5.4-rerouted"
+                }
+            }),
+        ])
+        .await;
+
+        assert_eq!(events.len(), 3);
+        assert_matches!(
+            &events[0],
+            ResponseEvent::ServerModel(model) if model == "gpt-5.4-rerouted"
         );
         assert_matches!(&events[1], ResponseEvent::Created);
         assert_matches!(

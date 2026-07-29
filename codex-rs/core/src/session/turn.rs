@@ -2053,6 +2053,7 @@ async fn try_run_sampling_request(
         FuturesOrdered::new();
     let mut needs_follow_up = false;
     let mut last_agent_message: Option<String> = None;
+    let mut server_model: Option<String> = None;
     let mut active_item: Option<TurnItem> = None;
     let mut active_tool_argument_diff_consumer: Option<(
         String,
@@ -2075,6 +2076,13 @@ async fn try_run_sampling_request(
             otel.name = field::Empty,
             tool_name = field::Empty,
             from = field::Empty,
+            gen_ai.operation.name = field::Empty,
+            gen_ai.provider.name = field::Empty,
+            gen_ai.request.model = field::Empty,
+            gen_ai.response.model = field::Empty,
+            gen_ai.response.id = field::Empty,
+            gen_ai.tool.name = field::Empty,
+            gen_ai.tool.call.id = field::Empty,
             codex.request.reasoning_effort = %reasoning_effort,
             gen_ai.usage.input_tokens = field::Empty,
             gen_ai.usage.cache_read.input_tokens = field::Empty,
@@ -2106,9 +2114,16 @@ async fn try_run_sampling_request(
             }
         };
 
-        sess.services
-            .session_telemetry
-            .record_responses(&handle_responses, &event);
+        if let ResponseEvent::ServerModel(model) = &event {
+            server_model = Some(model.clone());
+        }
+        sess.services.session_telemetry.record_responses(
+            &handle_responses,
+            &event,
+            server_model.as_deref(),
+            turn_context.config.model_provider_id.as_str(),
+            turn_context.model_info.slug.as_str(),
+        );
         record_turn_ttft_metric(&turn_context, &event).await;
 
         match event {

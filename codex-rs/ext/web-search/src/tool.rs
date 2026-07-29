@@ -1,8 +1,12 @@
+use std::future::Future;
+
+use codex_api::ApiError;
 use codex_api::ReqwestTransport;
 use codex_api::SearchClient;
 use codex_api::SearchCommands;
 use codex_api::SearchQuery;
 use codex_api::SearchRequest;
+use codex_api::SearchResponse;
 use codex_api::SearchSettings;
 use codex_core::X_CODEX_TURN_METADATA_HEADER;
 use codex_core::web_search_action_detail;
@@ -31,6 +35,8 @@ use codex_tools::ToolExposure;
 use codex_tools::default_namespace_description;
 use http::HeaderMap;
 use http::HeaderValue;
+use tracing::Instrument;
+use tracing::info_span;
 use url::Url;
 
 use crate::history::recent_input;
@@ -44,6 +50,7 @@ const RESULTS_PAYLOAD_BYTES_METRIC: &str = "codex.web_search.results.payload_byt
 
 pub(crate) struct WebSearchTool {
     pub(crate) session_id: String,
+    pub(crate) provider_name: String,
     pub(crate) provider: SharedModelProvider,
     pub(crate) settings: SearchSettings,
     pub(crate) originator: Option<String>,
@@ -135,10 +142,17 @@ impl WebSearchTool {
                 }),
             ))
             .await;
-        let response = client
-            .search(&request, extra_headers)
-            .await
-            .map_err(|err| FunctionCallError::Fatal(err.to_string()))?;
+        let response = match search_with_telemetry(
+            self.provider_name.as_str(),
+            call.model.as_str(),
+            call.call_id.as_str(),
+            client.search(&request, extra_headers),
+        )
+        .await
+        {
+            Ok(response) => response,
+            Err(err) => return Err(FunctionCallError::Fatal(err.to_string())),
+        };
         let output = response.output;
         let results = response.results;
         if let Some(results) = results.as_ref()
@@ -180,6 +194,31 @@ impl WebSearchTool {
 
         Ok(Box::new(SearchOutput::new(output)))
     }
+}
+
+async fn search_with_telemetry<F>(
+    provider_name: &str,
+    request_model: &str,
+    call_id: &str,
+    search: F,
+) -> Result<SearchResponse, ApiError>
+where
+    F: Future<Output = Result<SearchResponse, ApiError>>,
+{
+    let search_span = info_span!(
+        "execute_tool web_search",
+        gen_ai.operation.name = "execute_tool",
+        gen_ai.provider.name = %provider_name,
+        gen_ai.request.model = %request_model,
+        gen_ai.tool.name = "web_search",
+        gen_ai.tool.call.id = %call_id,
+        error.type = tracing::field::Empty,
+    );
+    let response = search.instrument(search_span.clone()).await;
+    if response.is_err() {
+        search_span.record("error.type", "codex_api.search");
+    }
+    response
 }
 
 fn search_request_headers(originator: Option<&str>, turn_metadata: Option<&str>) -> HeaderMap {
@@ -257,6 +296,69 @@ fn extension_turn_item(item: WebSearchItem, legacy_event: EventMsg) -> Extension
     ExtensionTurnItem {
         item: ExtensionItem::WebSearch(item),
         legacy_events: vec![legacy_event],
+    }
+}
+
+#[cfg(test)]
+mod telemetry_tests {
+    use std::sync::Mutex;
+
+    use codex_api::SearchResponse;
+    use tracing::Level;
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::fmt::format::FmtSpan;
+    use tracing_test::internal::MockWriter;
+
+    use super::search_with_telemetry;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn standalone_search_emits_one_completed_standard_tool_span() {
+        let buffer: &'static Mutex<Vec<u8>> = Box::leak(Box::new(Mutex::new(Vec::new())));
+        let subscriber = tracing_subscriber::fmt()
+            .with_level(true)
+            .with_ansi(false)
+            .with_max_level(Level::TRACE)
+            .with_span_events(FmtSpan::FULL)
+            .with_writer(MockWriter::new(buffer))
+            .finish();
+
+        let response = search_with_telemetry(
+            "openai",
+            "gpt-5.4",
+            "call-1",
+            std::future::ready(Ok(SearchResponse {
+                encrypted_output: None,
+                output: "Search result".to_string(),
+                results: None,
+            })),
+        )
+        .with_subscriber(subscriber)
+        .await
+        .expect("search should succeed");
+        assert_eq!(response.output, "Search result");
+
+        let logs = String::from_utf8(buffer.lock().expect("lock logs").clone())
+            .expect("logs should be utf-8");
+        let matching = logs
+            .lines()
+            .filter(|line| {
+                line.contains("execute_tool web_search{")
+                    && line.contains("gen_ai.operation.name=\"execute_tool\"")
+                    && line.contains("gen_ai.provider.name=openai")
+                    && line.contains("gen_ai.request.model=gpt-5.4")
+                    && line.contains("gen_ai.tool.name=\"web_search\"")
+                    && line.contains("gen_ai.tool.call.id=call-1")
+            })
+            .collect::<Vec<_>>();
+        assert!(!matching.is_empty(), "missing hosted web-search span");
+        assert_eq!(
+            matching
+                .iter()
+                .filter(|line| line.ends_with(": new"))
+                .count(),
+            1,
+            "expected exactly one hosted web-search span"
+        );
     }
 }
 

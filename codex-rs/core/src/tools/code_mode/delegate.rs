@@ -13,6 +13,7 @@ use serde_json::Value as JsonValue;
 use tokio::sync::oneshot;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument;
 
 use super::ExecContext;
 use super::PUBLIC_TOOL_NAME;
@@ -59,7 +60,7 @@ impl CodeModeDispatchBroker {
         let dispatch_rx = self.dispatch_rx.clone();
         let dispatch_gates = Arc::clone(&self.dispatch_gates);
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel();
-        tokio::spawn(async move {
+        let worker = async move {
             loop {
                 let message = tokio::select! {
                     _ = &mut shutdown_rx => break,
@@ -107,7 +108,7 @@ impl CodeModeDispatchBroker {
                             continue;
                         }
                         let host = Arc::clone(&host);
-                        tokio::spawn(async move {
+                        let invocation = async move {
                             let response = tokio::select! {
                                 response = host.invoke_tool(
                                     invocation,
@@ -116,11 +117,13 @@ impl CodeModeDispatchBroker {
                                 _ = cancellation_token.cancelled() => return,
                             };
                             let _ = response_tx.send(response);
-                        });
+                        };
+                        tokio::spawn(invocation.in_current_span());
                     }
                 }
             }
-        });
+        };
+        tokio::spawn(worker.in_current_span());
         CodeModeDispatchWorker {
             shutdown_tx: Some(shutdown_tx),
         }
