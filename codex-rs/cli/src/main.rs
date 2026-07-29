@@ -238,6 +238,10 @@ enum DebugSubcommand {
     #[clap(hide = true)]
     TraceReduce(DebugTraceReduceCommand),
 
+    /// Replay durable inference attempts into the configured OTLP trace exporter.
+    #[clap(hide = true)]
+    TraceExport(DebugTraceExportCommand),
+
     /// Internal: reset local memory state for a fresh start.
     #[clap(hide = true)]
     ClearMemories,
@@ -305,6 +309,13 @@ struct DebugTraceReduceCommand {
     /// Output path for reduced RolloutTrace JSON. Defaults to TRACE_BUNDLE/state.json.
     #[arg(long = "output", short = 'o', value_name = "FILE")]
     output: Option<PathBuf>,
+}
+
+#[derive(Debug, Parser)]
+struct DebugTraceExportCommand {
+    /// Trace bundle directory containing manifest.json and trace.jsonl.
+    #[arg(value_name = "TRACE_BUNDLE")]
+    trace_bundle: PathBuf,
 }
 
 #[derive(Debug, Parser)]
@@ -1543,6 +1554,14 @@ async fn cli_main(
                 )?;
                 run_debug_trace_reduce_command(cmd).await?;
             }
+            DebugSubcommand::TraceExport(cmd) => {
+                reject_remote_mode_for_subcommand(
+                    root_remote.as_deref(),
+                    root_remote_auth_token_env.as_deref(),
+                    "debug trace-export",
+                )?;
+                run_debug_trace_export_command(cmd, root_config_overrides).await?;
+            }
             DebugSubcommand::ClearMemories => {
                 reject_remote_mode_for_subcommand(
                     root_remote.as_deref(),
@@ -1950,6 +1969,38 @@ async fn run_debug_trace_reduce_command(cmd: DebugTraceReduceCommand) -> anyhow:
     tokio::fs::write(&output, reduced_json).await?;
     println!("{}", output.display());
 
+    Ok(())
+}
+
+async fn run_debug_trace_export_command(
+    cmd: DebugTraceExportCommand,
+    root_config_overrides: CliConfigOverrides,
+) -> anyhow::Result<()> {
+    let cli_overrides = root_config_overrides
+        .parse_overrides()
+        .map_err(anyhow::Error::msg)?;
+    let config = ConfigBuilder::default()
+        .cli_overrides(cli_overrides)
+        .build()
+        .await?;
+    let provider = codex_core::otel_init::build_provider(
+        &config,
+        env!("CARGO_PKG_VERSION"),
+        /*service_name_override*/ None,
+        /*default_analytics_enabled*/ false,
+    )
+    .map_err(|error| anyhow::anyhow!("failed to initialize OTLP exporter: {error}"))?
+    .ok_or_else(|| anyhow::anyhow!("OTLP trace export is not configured"))?;
+    let tracer = provider
+        .tracer
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("OTLP trace export is not configured"))?;
+    let trace = replay_bundle(&cmd.trace_bundle)?;
+    let summary = codex_otel::export_rollout_trace(tracer, &trace, &cmd.trace_bundle);
+    provider.shutdown();
+
+    serde_json::to_writer(std::io::stdout(), &summary)?;
+    println!();
     Ok(())
 }
 
